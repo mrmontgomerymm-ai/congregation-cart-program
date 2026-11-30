@@ -305,6 +305,10 @@
     .updatebar button{flex:0 0 auto; border:none; cursor:pointer; font:inherit; font-weight:800;
       background:#fff; color:var(--accent); padding:9px 15px; border-radius:10px;}
     .updatebar button.later{background:transparent; color:rgba(255,255,255,.75); font-size:22px; padding:4px 8px; line-height:1;}
+    .updatebar button[hidden]{display:none !important;}
+    /* Already updated — a confirmation rather than a call to action. */
+    .updatebar.fresh{background:#2f855a;}
+    .updatebar.fresh button:not(.later){color:#2f855a;}
     @media print{ .updatebar{display:none !important;} }
     .diagbox{margin-top:12px; padding:12px 13px; border-radius:12px;
       background:var(--accent-soft); border:1px solid color-mix(in srgb, var(--accent) 22%, var(--surface));}
@@ -419,10 +423,10 @@
     </div>
   </header>
 
-  <div id="updateBar" class="updatebar" hidden>
-    <span>A new version is available.</span>
-    <button type="button" onclick="applyUpdate()">Update now</button>
-    <button type="button" class="later" onclick="dismissUpdate()" aria-label="Later">&times;</button>
+  <div id="updateBar" class="updatebar" role="status" hidden>
+    <span id="updateMsg">A new version is available.</span>
+    <button type="button" id="updateAct" onclick="applyUpdate()">Update now</button>
+    <button type="button" class="later" onclick="dismissUpdate()" aria-label="Dismiss">&times;</button>
   </div>
 
   <div class="wrap">
@@ -2752,25 +2756,67 @@ async function fixAllHealth() {
 const BUILD_VERSION = '__BUILD_VERSION__';
 let updateReady = false;
 
+const isDevBuild = () =>
+  BUILD_VERSION.indexOf('__BUILD') === 0 || BUILD_VERSION === 'dev';
+
+function lastSeenVersion() {
+  try { return localStorage.getItem('seenVersion') || ''; } catch (e) { return ''; }
+}
+function rememberVersion(v) {
+  try { localStorage.setItem('seenVersion', v); } catch (e) {}
+}
+
+// Two different things count as "an update". The page is served no-cache, so
+// most of the time a new build has already loaded by the time anyone looks —
+// that still deserves a notice, otherwise changes arrive silently. The rarer
+// case is a page left open while a newer build goes live, which needs a reload.
+function showUpdateBar(version, stale) {
+  const bar = $('updateBar');
+  if (!bar) return;
+  if (sessionStorage.getItem('dismissedUpdate') === version) return;
+  bar.dataset.version = version;
+  bar.classList.toggle('fresh', !stale);
+  const msg = $('updateMsg');
+  const act = $('updateAct');
+  if (msg) msg.textContent = stale
+    ? 'A new version is available.'
+    : 'The app has been updated.';
+  if (act) act.hidden = !stale;
+  bar.hidden = false;
+}
+
 async function checkForUpdate() {
   if (updateReady) return;
-  if (BUILD_VERSION.indexOf('__BUILD') === 0 || BUILD_VERSION === 'dev') return;  // local copy
+  if (isDevBuild()) return;                       // local copy, nothing to compare
   try {
     const res = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
-    if (data && data.version && data.version !== BUILD_VERSION) {
+    const live = data && data.version;
+    if (!live) return;
+
+    if (live !== BUILD_VERSION) {
+      // This page is stale — a newer build is on the server.
       updateReady = true;
-      const bar = $('updateBar');
-      if (bar && sessionStorage.getItem('dismissedUpdate') !== data.version) {
-        bar.dataset.version = data.version;
-        bar.hidden = false;
-      }
+      showUpdateBar(live, true);
+      return;
+    }
+
+    // Running the newest build. Announce it if this device had an older one.
+    const seen = lastSeenVersion();
+    rememberVersion(live);
+    if (seen && seen !== live) {
+      updateReady = true;
+      showUpdateBar(live, false);
     }
   } catch (e) { /* offline or blocked — try again later */ }
 }
 
-function applyUpdate() { location.reload(true); }
+function applyUpdate() {
+  const bar = $('updateBar');
+  if (bar && bar.dataset.version) rememberVersion(bar.dataset.version);
+  location.reload();
+}
 
 function dismissUpdate() {
   const bar = $('updateBar');
@@ -2779,9 +2825,9 @@ function dismissUpdate() {
   bar.hidden = true;
 }
 
-// Check shortly after opening, every 30 minutes, and whenever the app is
-// brought back to the foreground.
-setTimeout(checkForUpdate, 8000);
+// Check soon after opening, every 30 minutes, and whenever the app comes back
+// to the foreground.
+setTimeout(checkForUpdate, 2000);
 setInterval(checkForUpdate, 30 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
 
