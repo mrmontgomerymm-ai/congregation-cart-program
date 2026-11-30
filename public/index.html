@@ -910,7 +910,7 @@ async function saveProfile() {
 // Profiles made before approval existed have no 'approved' field; treat them as approved.
 function isApproved(p) { return !p || !('approved' in p) ? true : p.approved === true; }
 
-function afterProfileReady() {
+function afterProfileReady(initial) {
   $('acctName').textContent = state.profile.name || '';
   $('acctCong').textContent = state.profile.congregation || '';
   $('adminBtn').style.display = state.profile.admin ? '' : 'none';
@@ -926,7 +926,9 @@ function afterProfileReady() {
   renderAccountAlerts();
   refreshPendingBadge();
   const a = state.pendingAction; state.pendingAction = null;
-  a ? routeTo(a) : show('account');
+  if (a) routeTo(a);
+  else if (!initial) show('account');   // just signed in: show the menu
+  // Opening the app with a session already signed in leaves Home in place.
 }
 
 async function recheckApproval() {
@@ -959,7 +961,11 @@ function stopApprovalWatch() {
 
 getRedirectResult(auth).catch(() => {});
 
+let authSettled = false;   // false until the first auth callback has run
+
 onAuthStateChanged(auth, async (user) => {
+  const initial = !authSettled;
+  authSettled = true;
   if (!user) { state.user = null; state.profile = null; return; }
   state.user = user;
   try {
@@ -967,7 +973,7 @@ onAuthStateChanged(auth, async (user) => {
     state.profile = snap.exists() ? snap.data() : null;
   } catch (e) { state.profile = null; }
   if (!state.profile) { askProfile(user); return; }
-  afterProfileReady();
+  afterProfileReady(initial);
 });
 
 /* ---------------- in-app alerts (replaces email reminders) ---------------- */
