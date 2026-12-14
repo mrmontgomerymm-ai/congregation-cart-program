@@ -373,6 +373,19 @@
     .approve-banner b{display:block; font-size:16px;}
     .approve-banner span{font-size:14px; color:var(--text-2);}
 
+    /* ---------- shelf tags ---------- */
+    .st-bar{display:flex; align-items:center; gap:8px; margin:10px 0 6px; flex-wrap:wrap;}
+    .st-bar .btn{width:auto; margin:0; padding:7px 12px; font-size:14px;}
+    .st-count{margin-left:auto; font-size:14px; font-weight:700; color:var(--text-2);}
+    .st-grid{display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:9px;}
+    .st-item{position:relative; border:1px solid var(--border); border-radius:10px; padding:8px;
+      background:var(--surface); cursor:pointer; display:block;}
+    .st-item.on{border-color:var(--accent); box-shadow:0 0 0 2px var(--accent) inset;}
+    .st-item input{position:absolute; top:9px; left:9px; width:20px; height:20px; margin:0; z-index:2;}
+    .st-item .pimg{margin-bottom:7px;}
+    .st-item .sti-t{font-size:13px; font-weight:700; line-height:1.25;}
+    .st-item .sti-r{font-size:12px; color:var(--text-3); margin-top:2px;}
+
     /* ---------- print ---------- */
     .print-sheet{ display:none; }
     @media print{
@@ -404,6 +417,29 @@
       .ps-cap .sc-ref{ font-size:8.5px; font-weight:600; color:#444; line-height:1.2; }
       .ps-ftr{ flex:0 0 auto; text-align:center; font-size:9.5px; color:#333;
         padding-top:4px; border-top:1px solid #999; margin-top:6px; }
+
+      /* ----- shelf tags ----- */
+      /* Tags are a true physical size, so the grid is laid out in inches and
+         flows onto as many pages as it needs. --tw/--th are set when printing. */
+      /* The boxes are 14.17 x 3.78 x 2.87in and sit end-on, so the face to label
+         is 3.78 wide x 2.87 tall. The tag is 3.5 x 2.6, leaving a small margin
+         on every side. That face is wider than it is tall, so the cover sits to
+         the left of the ID rather than above it. */
+      .tg-grid{ display:grid; grid-template-columns:repeat(auto-fill, 3.5in);
+        gap:0; justify-content:start; }
+      .tg{ width:3.5in; height:2.6in; box-sizing:border-box;
+        border:1px dashed #bbb; padding:0.14in;
+        display:flex; flex-direction:row; align-items:center; gap:0.14in;
+        overflow:hidden; page-break-inside:avoid; break-inside:avoid; }
+      .tg-img{ flex:0 0 1.5in; height:100%; display:flex;
+        align-items:center; justify-content:center; }
+      .tg-img img{ max-width:100%; max-height:100%; width:auto; height:auto; object-fit:contain; }
+      .tg-ph{ color:#777; font-size:9px; text-align:center; }
+      .tg-txt{ flex:1 1 auto; min-width:0; text-align:left; }
+      .tg-id{ font-weight:800; font-size:20px; line-height:1.1; letter-spacing:.01em;
+        word-break:break-word; }
+      .tg-t{ font-size:10px; line-height:1.2; color:#333; margin-top:0.06in;
+        display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
     }
 
   </style>
@@ -551,7 +587,28 @@
       <p class="title">Posters</p>
       <p class="subtitle" id="pvSub"></p>
       <div id="pvMsg" class="msg"></div>
+      <button class="btn ghost" style="margin-bottom:8px;" onclick="openShelfTags()">&#128424; Print shelf tags</button>
       <div id="pvBody"></div>
+      <button class="btn ghost" style="margin-top:8px;" onclick="goBack()">&larr; Back</button>
+    </div>
+
+    <!-- SHELF TAGS -->
+    <div id="view-shelftags" class="card hidden">
+      <button class="btn ghost" style="margin:0 0 4px; padding-left:0;" onclick="goBack()">&larr; Back</button>
+      <p class="title">Shelf tags</p>
+      <p class="subtitle">Printable tags for the front of each storage box &mdash; the poster image and its ID. Each tag is 3.5&Prime; &times; 2.6&Prime;, sized for the 3.78&Prime; &times; 2.87&Prime; end of the box. 8 per page.</p>
+      <div id="stMsg" class="msg"></div>
+
+      <div class="st-bar">
+        <button class="btn ghost" onclick="stSelectAll(true)">Select all</button>
+        <button class="btn ghost" onclick="stSelectAll(false)">Clear all</button>
+        <span class="st-count" id="stCount">0 selected</span>
+      </div>
+
+      <div id="stBody"></div>
+
+      <button class="btn" style="margin-top:10px;" onclick="printShelfTags()">Print selected tags</button>
+      <p class="hint">Prints on plain cardstock with faint lines to cut along. In the print dialog choose <b>Paper: Letter</b>, set <b>Scale: 100%</b> (not &ldquo;Fit to page&rdquo;, which would change the size), and turn <b>Headers and footers: Off</b>. On iPhone use <b>Share &rsaquo; Print</b>.</p>
       <button class="btn ghost" style="margin-top:8px;" onclick="goBack()">&larr; Back</button>
     </div>
 
@@ -693,7 +750,7 @@ const db   = getFirestore(app);
 
 /* ---------------- state + helpers ---------------- */
 const state = { user: null, profile: null, pendingAction: null, config: null, view: null };
-const VIEWS = ['home','login','profile','settings','account','checkout','return','dashboard','admin','instructions','posterco','posters','schedule','issues','posteredit','import','pending'];
+const VIEWS = ['home','login','profile','settings','account','checkout','return','dashboard','admin','instructions','posterco','posters','schedule','issues','posteredit','import','pending','shelftags'];
 
 const $  = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
@@ -1930,6 +1987,108 @@ function printSchedule() {
   setTimeout(go, 4000);
 }
 
+/* ---------------- Shelf tags ---------------- */
+// Printable tags for the front of each storage box: the poster image and its
+// ID. Tags carry a real physical size, so the sheet is laid out in inches and
+// must be printed at 100% scale.
+let stPosters = [];
+const stSel = {};
+
+// The ID shown big on the tag — what identifies the box at a glance.
+function tagIdOf(p) {
+  const pub = String(p.pubId || '').trim();
+  if (pub) return pub;
+  const ed = String(p.edition || '').trim();
+  if (ed) return ed;
+  const tag = String(p.tag || '').trim();
+  if (tag) return tag;
+  return String(p.title || '').trim().slice(0, 18) || '—';
+}
+
+async function openShelfTags(onlyId) {
+  show('shelftags'); clearMsg($('stMsg'));
+  const body = $('stBody'); body.innerHTML = '<p class="subtitle">Loading…</p>';
+  try {
+    const posters = await allPosters();
+    // Every physical poster gets its own box, alternates included — so this is
+    // the flat list, not the variant-grouped one the browsing view uses.
+    stPosters = dedupePosters(posters).slice().sort((a, b) =>
+      String(tagIdOf(a)).localeCompare(String(tagIdOf(b)), undefined, { numeric: true }));
+
+    Object.keys(stSel).forEach(k => delete stSel[k]);
+    if (onlyId) stSel[onlyId] = true;
+    else stPosters.forEach(p => { stSel[p.id] = true; });
+
+    body.innerHTML = '<div class="st-grid">' + stPosters.map(p =>
+      '<label class="st-item' + (stSel[p.id] ? ' on' : '') + '" data-id="' + escAttr(p.id) + '">' +
+        '<input type="checkbox"' + (stSel[p.id] ? ' checked' : '') + ' onchange="stToggle(this)">' +
+        posterImgHTML(p) +
+        '<div class="sti-t">' + esc(tagIdOf(p)) + '</div>' +
+        '<div class="sti-r">' + esc(p.title || '(untitled)') + '</div>' +
+      '</label>').join('') + '</div>';
+    if (!stPosters.length) body.innerHTML = '<p class="subtitle">No posters yet.</p>';
+    stUpdateCount();
+  } catch (e) { body.innerHTML = ''; showMsg($('stMsg'), 'error', 'Could not load posters.'); }
+}
+
+function stToggle(cb) {
+  const item = cb.closest('.st-item');
+  if (!item) return;
+  stSel[item.dataset.id] = cb.checked;
+  item.classList.toggle('on', cb.checked);
+  stUpdateCount();
+}
+
+function stSelectAll(on) {
+  stPosters.forEach(p => { stSel[p.id] = !!on; });
+  Array.from(document.querySelectorAll('#stBody .st-item')).forEach(it => {
+    const cb = it.querySelector('input');
+    if (cb) cb.checked = !!on;
+    it.classList.toggle('on', !!on);
+  });
+  stUpdateCount();
+}
+
+function stUpdateCount() {
+  const n = stPosters.filter(p => stSel[p.id]).length;
+  $('stCount').textContent = n + ' selected';
+}
+
+function printShelfTags() {
+  const picked = stPosters.filter(p => stSel[p.id]);
+  if (!picked.length) { showMsg($('stMsg'), 'error', 'Choose at least one poster to print.'); return; }
+  clearMsg($('stMsg'));
+
+  const tags = picked.map(p => {
+    const src = posterImageSrc(p);
+    const img = src ? '<img alt="" src="' + esc(src) + '">' : '<div class="tg-ph">No image</div>';
+    return '<div class="tg">' +
+      '<div class="tg-img">' + img + '</div>' +
+      '<div class="tg-txt">' +
+        '<div class="tg-id">' + esc(tagIdOf(p)) + '</div>' +
+        '<div class="tg-t">' + esc(p.title || '') + '</div>' +
+      '</div>' +
+    '</div>';
+  }).join('');
+
+  $('printSheet').innerHTML = '<div class="tg-grid">' + tags + '</div>';
+
+  // Same approach the schedule print uses: wait for the covers, then print the
+  // page itself, since mobile browsers block pop-ups and blob links.
+  const imgs = Array.from($('printSheet').querySelectorAll('img'));
+  let left = imgs.filter(i => !i.complete).length;
+  let fired = false;
+  const go = () => { if (fired) return; fired = true; setTimeout(() => { try { window.print(); } catch (e) {} }, 120); };
+  if (!left) return go();
+  imgs.forEach(i => {
+    if (i.complete) return;
+    const done = () => { if (--left <= 0) go(); };
+    i.addEventListener('load', done, { once: true });
+    i.addEventListener('error', done, { once: true });
+  });
+  setTimeout(go, 6000);
+}
+
 /* ---------------- Issue reports (in-app, no email on the free plan) ---------------- */
 function openIssues() { show('issues'); clearMsg($('isMsg')); }
 async function submitIssue() {
@@ -2839,6 +2998,7 @@ Object.assign(window, {
   openCheckout, openReturn, openDashboard, loadDashboard,
   openAdmin, saveSettings, addCarts,
   openPosterView, openPosterCheckout, posterImgFail, schedImgFail,
+  openShelfTags, stToggle, stSelectAll, printShelfTags,
   openSchedule, loadSchedule, stepSchedule, printSchedule,
   openIssues, submitIssue,
   openAdminPosters, editPoster, savePoster, deletePoster,
