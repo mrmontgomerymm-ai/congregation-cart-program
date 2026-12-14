@@ -446,6 +446,8 @@
       .tg-head{ flex:0 1 auto; min-height:0; overflow:hidden; }
       .tg-id{ font-weight:800; font-size:19px; line-height:1.1; letter-spacing:.01em;
         word-break:break-word; }
+      /* A title standing in for a catalogue number needs the room to wrap. */
+      .tg-id.long{ font-size:14px; line-height:1.15; }
       .tg-t{ font-size:10px; line-height:1.2; color:#333; margin-top:0.05in;
         display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
       .tg-qr{ flex:0 0 auto; margin-top:0.06in; }
@@ -2088,14 +2090,23 @@ let stPosters = [];
 const stSel = {};
 
 // The ID shown big on the tag — what identifies the box at a glance.
-function tagIdOf(p) {
+// Special-request items often carry no catalogue number at all, so the title
+// becomes the identifier. When that happens it is shown in full and NOT
+// repeated underneath — printing a poster's name twice helps nobody.
+function tagRef(p) {
   const pub = String(p.pubId || '').trim();
-  if (pub) return pub;
+  if (pub) return { id: pub, fromTitle: false };
   const ed = String(p.edition || '').trim();
-  if (ed) return ed;
+  if (ed) return { id: ed, fromTitle: false };
   const tag = String(p.tag || '').trim();
-  if (tag) return tag;
-  return String(p.title || '').trim().slice(0, 18) || '—';
+  if (tag) return { id: tag, fromTitle: false };
+  return { id: String(p.title || '').trim() || '—', fromTitle: true };
+}
+function tagIdOf(p) { return tagRef(p).id; }
+// What goes under the ID: the title, unless the ID already is the title.
+function tagSubOf(p) {
+  const r = tagRef(p);
+  return r.fromTitle ? '' : String(p.title || '').trim();
 }
 
 async function openShelfTags(onlyId) {
@@ -2117,7 +2128,7 @@ async function openShelfTags(onlyId) {
         '<input type="checkbox"' + (stSel[p.id] ? ' checked' : '') + ' onchange="stToggle(this)">' +
         posterImgHTML(p) +
         '<div class="sti-t">' + esc(tagIdOf(p)) + '</div>' +
-        '<div class="sti-r">' + esc(p.title || '(untitled)') + '</div>' +
+        (tagSubOf(p) ? '<div class="sti-r">' + esc(tagSubOf(p)) + '</div>' : '') +
       '</label>').join('') + '</div>';
     if (!stPosters.length) body.innerHTML = '<p class="subtitle">No posters yet.</p>';
     stUpdateCount();
@@ -2155,8 +2166,9 @@ function stBuildSheet() {
       '<div class="tg-img">' + img + '</div>' +
       '<div class="tg-txt">' +
         '<div class="tg-head">' +
-          '<div class="tg-id">' + esc(tagIdOf(p)) + '</div>' +
-          '<div class="tg-t">' + esc(p.title || '') + '</div>' +
+          '<div class="tg-id' + (tagIdOf(p).length > 14 ? ' long' : '') + '">' +
+            esc(tagIdOf(p)) + '</div>' +
+          (tagSubOf(p) ? '<div class="tg-t">' + esc(tagSubOf(p)) + '</div>' : '') +
         '</div>' + qr +
       '</div>' +
     '</div>';
