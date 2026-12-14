@@ -410,7 +410,9 @@
         font-size:11px; line-height:1.2; }
       /* the cover fills whatever height is left in the cell */
       .ps-img{ flex:1 1 auto; min-height:0; display:flex; align-items:center; justify-content:center; padding:4px; }
-      .ps-img img{ max-width:100%; max-height:100%; width:auto; height:100%; object-fit:contain; }
+      /* height:auto, not 100% — forcing full height made a wide cover overflow
+         the cell, which clipped it against the cell's hidden overflow. */
+      .ps-img img{ max-width:100%; max-height:100%; width:auto; height:auto; object-fit:contain; }
       .ps-ph{ color:#666; font-size:10px; }
       .ps-cap{ flex:0 0 auto; text-align:center; padding:3px 5px 5px; min-height:0; }
       .ps-cap .sc-title{ font-weight:700; font-size:9.5px; line-height:1.2; -webkit-line-clamp:2; }
@@ -433,7 +435,9 @@
         overflow:hidden; page-break-inside:avoid; break-inside:avoid; }
       .tg-img{ flex:0 0 1.5in; height:100%; display:flex;
         align-items:center; justify-content:center; }
-      .tg-img img{ max-width:100%; max-height:100%; width:auto; height:auto; object-fit:contain; }
+      /* contain, never cover: the whole poster has to be on the tag. */
+      .tg-img img{ max-width:100%; max-height:100%; width:auto; height:auto;
+        object-fit:contain; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
       .tg-ph{ color:#777; font-size:9px; text-align:center; }
       .tg-txt{ flex:1 1 auto; min-width:0; text-align:left; }
       .tg-id{ font-weight:800; font-size:20px; line-height:1.1; letter-spacing:.01em;
@@ -607,7 +611,7 @@
 
       <div id="stBody"></div>
 
-      <button class="btn" style="margin-top:10px;" onclick="printShelfTags()">Print selected tags</button>
+      <button class="btn" id="stPrintBtn" style="margin-top:10px;" onclick="printShelfTags()">Print selected tags</button>
       <p class="hint">Prints on plain cardstock with faint lines to cut along. In the print dialog choose <b>Paper: Letter</b>, set <b>Scale: 100%</b> (not &ldquo;Fit to page&rdquo;, which would change the size), and turn <b>Headers and footers: Off</b>. On iPhone use <b>Share &rsaquo; Print</b>.</p>
       <button class="btn ghost" style="margin-top:8px;" onclick="goBack()">&larr; Back</button>
     </div>
@@ -1557,7 +1561,23 @@ function posterImgFail(img) { img.parentNode.innerHTML = '<div class="pph">Infor
 // Two rows sharing a Publication ID are the same publication entered twice.
 // The display keeps the first and hides the rest, so a poster never appears
 // twice; administrators get a warning listing every duplicate.
-const dupKeyOf = (p) => String(p.pubId || '').trim().toLowerCase().replace(/\s+/g, '');
+// The same publication is often entered twice: once bare ("wp25.1") and once
+// with its language ("wp25.1-E"). Those are one poster, so the trailing
+// language is dropped when comparing. The language itself stays part of the
+// key, so the English and Spanish editions remain separate posters.
+const LANG_SUFFIX = /-([a-z]{1,3})$/i;
+const basePubId = (p) => String(p.pubId || '').trim().toLowerCase()
+  .replace(/\s+/g, '').replace(LANG_SUFFIX, '');
+const dupKeyOf = (p) => {
+  const base = basePubId(p);
+  return base ? base + '|' + String(p.language || 'E').trim().toUpperCase() : '';
+};
+// Which of two duplicates to keep: the one that spells out its language wins.
+function dupRank(p) {
+  const m = String(p.pubId || '').trim().match(LANG_SUFFIX);
+  if (!m) return 0;
+  return m[1].toUpperCase() === String(p.language || 'E').trim().toUpperCase() ? 2 : 1;
+}
 
 function findDuplicates(list) {
   const seen = {}, dups = [];
@@ -1570,11 +1590,19 @@ function findDuplicates(list) {
   return dups;
 }
 function dedupePosters(list) {
-  const seen = {}, out = [];
+  const best = {}, out = [];
   list.forEach(p => {
     const k = dupKeyOf(p);
-    if (k) { if (seen[k]) return; seen[k] = true; }
-    out.push(p);
+    if (!k) { out.push(p); return; }
+    const cur = best[k];
+    if (!cur) { best[k] = p; out.push(p); return; }
+    // Keep the better entry in the position the first one held, so the order
+    // of the list does not shift around.
+    if (dupRank(p) > dupRank(cur)) {
+      const at = out.indexOf(cur);
+      if (at > -1) out[at] = p;
+      best[k] = p;
+    }
   });
   return out;
 }
@@ -2028,6 +2056,7 @@ async function openShelfTags(onlyId) {
       '</label>').join('') + '</div>';
     if (!stPosters.length) body.innerHTML = '<p class="subtitle">No posters yet.</p>';
     stUpdateCount();
+    stBuildSheet();
   } catch (e) { body.innerHTML = ''; showMsg($('stMsg'), 'error', 'Could not load posters.'); }
 }
 
@@ -2036,30 +2065,22 @@ function stToggle(cb) {
   if (!item) return;
   stSel[item.dataset.id] = cb.checked;
   item.classList.toggle('on', cb.checked);
-  stUpdateCount();
+  stQueueBuild();
 }
 
-function stSelectAll(on) {
-  stPosters.forEach(p => { stSel[p.id] = !!on; });
-  Array.from(document.querySelectorAll('#stBody .st-item')).forEach(it => {
-    const cb = it.querySelector('input');
-    if (cb) cb.checked = !!on;
-    it.classList.toggle('on', !!on);
-  });
-  stUpdateCount();
-}
+// The sheet is built and its covers fetched as soon as the screen opens and
+// after every change, so that tapping Print can call window.print() inside the
+// tap itself. iOS Safari ignores a print raised later from a load callback,
+// which is why waiting until the tap looked like nothing happening.
+let stSheetReady = false;
 
-function stUpdateCount() {
-  const n = stPosters.filter(p => stSel[p.id]).length;
-  $('stCount').textContent = n + ' selected';
-}
-
-function printShelfTags() {
+function stBuildSheet() {
   const picked = stPosters.filter(p => stSel[p.id]);
-  if (!picked.length) { showMsg($('stMsg'), 'error', 'Choose at least one poster to print.'); return; }
-  clearMsg($('stMsg'));
+  const sheet = $('printSheet');
+  stSheetReady = false;
+  if (!picked.length) { sheet.innerHTML = ''; return; }
 
-  const tags = picked.map(p => {
+  sheet.innerHTML = '<div class="tg-grid">' + picked.map(p => {
     const src = posterImageSrc(p);
     const img = src ? '<img alt="" src="' + esc(src) + '">' : '<div class="tg-ph">No image</div>';
     return '<div class="tg">' +
@@ -2069,24 +2090,63 @@ function printShelfTags() {
         '<div class="tg-t">' + esc(p.title || '') + '</div>' +
       '</div>' +
     '</div>';
-  }).join('');
+  }).join('') + '</div>';
 
-  $('printSheet').innerHTML = '<div class="tg-grid">' + tags + '</div>';
-
-  // Same approach the schedule print uses: wait for the covers, then print the
-  // page itself, since mobile browsers block pop-ups and blob links.
-  const imgs = Array.from($('printSheet').querySelectorAll('img'));
+  const imgs = Array.from(sheet.querySelectorAll('img'));
   let left = imgs.filter(i => !i.complete).length;
-  let fired = false;
-  const go = () => { if (fired) return; fired = true; setTimeout(() => { try { window.print(); } catch (e) {} }, 120); };
-  if (!left) return go();
+  if (!left) { stSheetReady = true; stUpdateCount(); return; }
   imgs.forEach(i => {
     if (i.complete) return;
-    const done = () => { if (--left <= 0) go(); };
+    const done = () => { if (--left <= 0) { stSheetReady = true; stUpdateCount(); } };
     i.addEventListener('load', done, { once: true });
     i.addEventListener('error', done, { once: true });
   });
-  setTimeout(go, 6000);
+  // Never leave Print disabled because one cover will not load.
+  setTimeout(() => { if (!stSheetReady) { stSheetReady = true; stUpdateCount(); } }, 8000);
+}
+
+function stSelectAll(on) {
+  stPosters.forEach(p => { stSel[p.id] = !!on; });
+  Array.from(document.querySelectorAll('#stBody .st-item')).forEach(it => {
+    const cb = it.querySelector('input');
+    if (cb) cb.checked = !!on;
+    it.classList.toggle('on', !!on);
+  });
+  stQueueBuild();
+}
+
+function stUpdateCount() {
+  const n = stPosters.filter(p => stSel[p.id]).length;
+  $('stCount').textContent = n + ' selected';
+  const btn = $('stPrintBtn');
+  if (btn) {
+    const waiting = n > 0 && !stSheetReady;
+    btn.disabled = !n || waiting;
+    btn.textContent = waiting ? 'Preparing images…' : 'Print selected tags';
+  }
+}
+
+// Rebuild on any change, but not once per tick while someone ticks through a
+// long list.
+let stBuildTimer = null;
+function stQueueBuild() {
+  clearTimeout(stBuildTimer);
+  stSheetReady = false;
+  stUpdateCount();
+  stBuildTimer = setTimeout(stBuildSheet, 250);
+}
+
+function printShelfTags() {
+  const picked = stPosters.filter(p => stSel[p.id]);
+  if (!picked.length) { showMsg($('stMsg'), 'error', 'Choose at least one poster to print.'); return; }
+  if (!stSheetReady) {
+    showMsg($('stMsg'), 'error', 'The poster images are still loading. Try Print again in a moment.');
+    return;
+  }
+  clearMsg($('stMsg'));
+  // Called straight from the tap, with the sheet already built, so iOS Safari
+  // accepts it.
+  try { window.print(); } catch (e) {}
 }
 
 /* ---------------- Issue reports (in-app, no email on the free plan) ---------------- */
