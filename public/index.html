@@ -122,6 +122,15 @@
     .btn:last-child{margin-bottom:0;}
     .btn:hover{filter:brightness(1.06);}
     .btn:active{transform:translateY(2px); box-shadow:0 3px 8px -2px rgba(16,24,40,.28), inset 0 1px 0 rgba(255,255,255,.2);}
+    /* Admin actions share one filled style and differ only in shade, so the
+       list reads as one family while each action stays recognisable. Setting
+       the accent locally lets the gradient and shadow follow along. */
+    .btn.tone-a{--accent:#3f63a8; --accent-2:#2f4d87;}
+    .btn.tone-b{--accent:#4c7fb5; --accent-2:#386694;}
+    .btn.tone-c{--accent:#3b5998; --accent-2:#2b4273;}
+    .btn.tone-d{--accent:#3d7f98; --accent-2:#2d6276;}
+    .btn.tone-e{--accent:#5a6ea8; --accent-2:#44558a;}
+    .btn.tone-f{--accent:#2f4f7a; --accent-2:#223a5c;}
     .btn.secondary{background:var(--surface); color:var(--accent); border:2px solid var(--accent);
       text-shadow:none; box-shadow:0 4px 12px -4px rgba(16,24,40,.22), inset 0 1px 0 rgba(255,255,255,.6);}
     .btn.secondary:hover{background:var(--accent-soft);}
@@ -236,6 +245,11 @@
     .pswipe .pimg{flex:0 0 100%; scroll-snap-align:center; margin-bottom:0;}
     .pdots{display:flex; justify-content:center; gap:6px; margin-bottom:7px;}
     .pdots.spacer{visibility:hidden;}
+    .psearch{position:relative; margin:10px 0 6px;}
+    .psearch input{width:100%; padding-right:40px;}
+    .psearch-x{position:absolute; right:4px; top:50%; transform:translateY(-50%);
+      background:none; border:0; font-size:24px; line-height:1; color:var(--text-3);
+      padding:4px 10px; cursor:pointer;}
     .pdots i{width:7px; height:7px; border-radius:50%; background:var(--border); display:block; transition:background .2s ease;}
     .pdots i.on{background:var(--accent);}
     .pswipe-hint{font-size:12px; color:var(--text-2); text-align:center; margin-bottom:5px;}
@@ -1421,13 +1435,13 @@ async function openAdmin() {
     '<input id="admCartCount" type="number" min="1" max="30" value="8">' +
     '<button class="btn secondary" style="margin-top:12px;" onclick="addCarts()">Add carts</button>' +
     '<div class="psection-head">Posters &amp; reports</div>' +
-    '<button class="btn" onclick="openAdminPosters()">Manage posters &amp; inventory</button>' +
-    '<button class="btn secondary" onclick="openImport()">Import posters from a spreadsheet</button>' +
-    '<button class="btn" onclick="openAdminHealth()">Check data &amp; fix problems</button>' +
-    '<button class="btn secondary" onclick="fixImageLinks()">Repair poster image links</button>' +
-    '<button class="btn secondary" onclick="openAdminIssues()">View reported issues</button>' +
+    '<button class="btn tone-a" onclick="openAdminPosters()">Manage posters &amp; inventory</button>' +
+    '<button class="btn tone-b" onclick="openImport()">Import posters from a spreadsheet</button>' +
+    '<button class="btn tone-c" onclick="openAdminHealth()">Check data &amp; fix problems</button>' +
+    '<button class="btn tone-d" onclick="fixImageLinks()">Repair poster image links</button>' +
+    '<button class="btn tone-e" onclick="openAdminIssues()">View reported issues</button>' +
     '<div class="psection-head">People</div>' +
-    '<button class="btn secondary" onclick="openAdminUsers()">Manage people &amp; administrators</button>';
+    '<button class="btn tone-f" onclick="openAdminUsers()">Manage people &amp; administrators</button>';
 }
 async function saveSettings() {
   const msg = $('admMsg'); clearMsg(msg);
@@ -1577,11 +1591,38 @@ const FBC_IMAGE = 'free-bible-course.png';
 const FBC_ALT_IMAGE = 'free-bible-course-alt.png';
 const ALT_WORDS = /(\balt\b|\balt\s*\d|\balternate|\balternative|\bsecond\b|\b2nd\b|\bother\b|\s\d{1,2}\s*$)/i;
 
+// Artwork that ships with the app, so these posters show even when nobody has
+// pasted an image link. Keyed by publication ID, with the titles listed too so
+// a poster entered without an ID still finds its picture.
+const BUNDLED_POSTERS = [
+  { pub: 'mvpffy-E', title: 'Find Family Happiness' },
+  { pub: 'mvplbt-E', title: 'Learn Bible Truths' },
+  { pub: 'mvpnvt-E', title: 'You Are Invited' },
+  { pub: 'mvppce-E', title: 'Peace\u2014When?' },
+  { pub: 'mvpsff-E', title: 'Will Suffering End?' },
+  { pub: 'mvptrs-E', title: 'What Is True Success?' },
+  { pub: 'mvpwlc-E', title: 'Was Life Created?' }
+];
+const normTitle = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+function bundledEntry(p) {
+  const pub = String(p.pubId || '').trim().toLowerCase();
+  if (pub) {
+    const byPub = BUNDLED_POSTERS.find(b => b.pub.toLowerCase() === pub);
+    if (byPub) return byPub;
+  }
+  const t = normTitle(p.title);
+  if (!t) return null;
+  return BUNDLED_POSTERS.find(b => normTitle(b.title) === t) || null;
+}
+
 function bundledPosterImage(p) {
   const title = String(p.title || '');
-  const isCourse = p.isFbc || /free\s+bible\s+course/i.test(title);
-  if (!isCourse) return '';
-  return ALT_WORDS.test(title) ? FBC_ALT_IMAGE : FBC_IMAGE;
+  if (p.isFbc || /free\s+bible\s+course/i.test(title)) {
+    return ALT_WORDS.test(title) ? FBC_ALT_IMAGE : FBC_IMAGE;
+  }
+  const hit = bundledEntry(p);
+  return hit ? 'posters/' + hit.pub + '.jpg' : '';
 }
 
 function posterImageSrc(p) {
@@ -2328,12 +2369,66 @@ async function openAdminPosters() {
       dups.map(d => '&bull; ' + esc(d.title || '(untitled)') + ' \u2014 <b>' + esc(d.pubId) + '</b>').join('<br>') +
       '</div>'
     : '';
+  // Grouped by type, then alphanumerically within each type, so a long index
+  // is predictable to scan. "Natural" ordering keeps g25.2 before g25.10.
+  admPosters = posters.slice().sort((a, b) =>
+    String(posterRefLine(a) || a.title || '').localeCompare(
+      String(posterRefLine(b) || b.title || ''), undefined, { numeric: true, sensitivity: 'base' }));
+  admCounts = counts;
+  admDupIds = dupIds;
+
   body.innerHTML =
     '<button class="btn ghost" style="padding-left:0;" onclick="openAdmin()">&larr; Admin menu</button>' +
     '<div class="psection-head first">Feature Poster Index</div>' + dupBanner +
     '<p class="hint" style="margin-top:0;">Service Year ' + sy.endYear + ' (September ' + sy.startYear + ' \u2013 August ' + sy.endYear + ').</p>' +
     '<button class="btn" onclick="editPoster(null)">+ Add a poster</button>' +
-    (posters.length ? posters.map(p => {
+    '<div class="psearch"><input id="admPSearch" type="search" placeholder="Search title, ID or type\u2026" ' +
+      'autocomplete="off" oninput="renderAdminPosters()">' +
+      '<button type="button" class="psearch-x" onclick="clearAdminPosterSearch()" aria-label="Clear">&times;</button></div>' +
+    '<p class="hint" id="admPCount" style="margin-top:0;"></p>' +
+    '<div id="admPList"></div>';
+  renderAdminPosters();
+}
+
+let admPosters = [], admCounts = null, admDupIds = {};
+
+function clearAdminPosterSearch() {
+  const el = $('admPSearch');
+  if (el) { el.value = ''; el.focus(); }
+  renderAdminPosters();
+}
+
+function renderAdminPosters() {
+  const list = $('admPList');
+  if (!list) return;
+  const counts = admCounts, dupIds = admDupIds;
+  const q = String(($('admPSearch') || {}).value || '').trim().toLowerCase();
+  const terms = q ? q.split(/\s+/) : [];
+  const hay = (p) => [p.title, p.pubId, p.edition, p.tag, p.series,
+      POSTER_SECTIONS.find(s => s.key === posterCategory(p)).label,
+      langOf(p) === 'S' ? 'spanish' : 'english'].join(' ').toLowerCase();
+  const posters = terms.length
+    ? admPosters.filter(p => { const h = hay(p); return terms.every(t => h.indexOf(t) > -1); })
+    : admPosters;
+
+  $('admPCount').textContent = terms.length
+    ? posters.length + ' of ' + admPosters.length + ' posters'
+    : admPosters.length + ' posters';
+
+  if (!admPosters.length) {
+    list.innerHTML = '<p class="subtitle">No posters yet. Tap &ldquo;Add a poster&rdquo; to begin.</p>';
+    return;
+  }
+  if (!posters.length) {
+    list.innerHTML = '<p class="subtitle">Nothing matches &ldquo;' + esc(q) + '&rdquo;.</p>';
+    return;
+  }
+
+  list.innerHTML = POSTER_SECTIONS.filter(s => s.key !== 'featured').map(sec => {
+    const rows = posters.filter(p => posterCategory(p) === sec.key);
+    if (!rows.length) return '';
+    return '<div class="psection-head">' + esc(sec.label) + ' (' + rows.length + ')</div>' +
+      rows.map(p => {
       const iv = inventoryFor(p, counts);
       const tag = dupIds[p.id] ? '<span class="tag over">Duplicate</span>'
                 : p.isFbc ? '<span class="tag out">Required</span>'
@@ -2346,7 +2441,8 @@ async function openAdminPosters() {
              (p.featuredStart ? esc(fmtYM(p.featuredStart) + (p.featuredEnd && p.featuredEnd !== p.featuredStart ? ' \u2013 ' + fmtYM(p.featuredEnd) : '')) : '\u2014') +
              '</b></div></div>' +
              '<button class="btn secondary" style="margin-top:10px;" onclick="editPoster(\'' + esc(p.id) + '\')">Edit</button></div>';
-    }).join('') : '<p class="subtitle">No posters yet. Tap &ldquo;Add a poster&rdquo; to begin.</p>');
+    }).join('');
+  }).join('');
 }
 
 let editingPoster = null;
@@ -2448,8 +2544,8 @@ const ISSUE_SIGNS = [
     words: ['available','unavailable','inventory','copies','out of','none left','can\'t check out','cannot check out'] },
   { kinds: ['orphanCart', 'orphanCheckout'],
     words: ['cart','stuck','return','checked out','won\'t return','cannot return','still out','overdue'] },
-  { kinds: ['noTitle', 'noRef'],
-    words: ['untitled','no name','blank name','no id','unnamed'] }
+  { kinds: ['noTitle', 'noRef', 'bundledId'],
+    words: ['untitled','no name','blank name','no id','unnamed','missing id','wrong id'] }
 ];
 
 function diagnoseIssue_(issue, findings) {
@@ -3009,7 +3105,16 @@ async function runHealthScan_() {
           why: 'Its cell shows "Image coming soon".',
           fix: 'Open to add one', edit: true });
       }
-      if (!p.isFbc && !String(p.pubId || '').trim() && !String(p.tag || '').trim()) {
+      // A poster whose artwork ships with the app but which was entered
+      // without its publication ID. Filling the ID in links the two.
+      const bundled = bundledEntry(p);
+      if (bundled && String(p.pubId || '').trim().toLowerCase() !== bundled.pub.toLowerCase()) {
+        f.push({ kind: 'bundledId', id: p.id, severity: 'low',
+          what: '"' + (p.title || '(untitled)') + '" has artwork in the app but no matching ID.',
+          why: 'Setting its ID to ' + bundled.pub + ' matches it to the artwork and labels its shelf tag.',
+          fix: 'Set ID to ' + bundled.pub, apply: { pubId: bundled.pub } });
+      }
+      if (!p.isFbc && !bundled && !String(p.pubId || '').trim() && !String(p.tag || '').trim()) {
         f.push({ kind: 'noRef', id: p.id, severity: 'low',
           what: '"' + (p.title || '(untitled)') + '" has no ID and no short label.',
           why: 'It is grouped under Special Request with nothing to identify it by.',
@@ -3195,6 +3300,7 @@ Object.assign(window, {
   openAdmin, saveSettings, addCarts,
   openPosterView, openPosterCheckout, posterImgFail, schedImgFail,
   openShelfTags, stToggle, stSelectAll, printShelfTags, togglePTitle,
+  renderAdminPosters, clearAdminPosterSearch,
   openSchedule, loadSchedule, stepSchedule, printSchedule,
   openIssues, submitIssue,
   openAdminPosters, editPoster, savePoster, deletePoster,
