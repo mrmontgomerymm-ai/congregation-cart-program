@@ -1564,16 +1564,19 @@ function posterCategory(p) {
   const pub = String(p.pubId || '').trim().toLowerCase();
   const words = (String(p.title || '') + ' ' + String(p.tag || '')).toLowerCase();
 
-  // Everything that is not a Watchtower or Awake is a special request, split
-  // into the three kinds the shelves are organised by.
+  // A magnetic poster's ID is the publication's ID behind an "mvp" marker, so
+  // the magazine it belongs to is read from what follows: mvpwp25.1 is a
+  // Watchtower, mvpg25.1 an Awake. The event posters carry letters instead of
+  // an issue number (mvpwlc), which is what tells them apart.
+  const core = pub.replace(/^mvp/, '');
+  if (/^wp?\d/.test(core)) return 'watchtower';
+  if (/^g\d/.test(core)) return 'awake';
+
+  // Everything else is a special request, split into the three kinds the
+  // shelves are organised by.
   if (/^mvp/.test(pub) || bundledEntry(p)) return 'event';
   if (words.indexOf('tract') > -1) return 'tract';
   if (p.isFbc || /free\s+bible\s+course/.test(words)) return 'other';
-
-  if (s.indexOf('special') > -1 || s.indexOf('other') > -1) return 'other';
-  const c = pub.charAt(0);
-  if (c === 'w') return 'watchtower';
-  if (c === 'g') return 'awake';
   return 'other';
 }
 // Is this poster scheduled inside the given service year (Sept..Aug)?
@@ -2488,7 +2491,7 @@ async function editPoster(id) {
   $('peTitle').textContent = id ? 'Edit poster' : 'Add a poster';
   $('peBody').innerHTML =
     '<label for="peTitleIn">Title</label><input id="peTitleIn" type="text" maxlength="120" value="' + esc(p.title) + '">' +
-    '<label for="pePub">Publication ID <span class="hint" style="display:inline">(optional &mdash; w&hellip; = Watchtower, g&hellip; = Awake)</span></label>' +
+    '<label for="pePub">Publication ID <span class="hint" style="display:inline">(optional &mdash; magnetic posters are mvpwp&hellip; for Watchtower, mvpg&hellip; for Awake)</span></label>' +
     '<input id="pePub" type="text" maxlength="40" value="' + esc(p.pubId) + '" placeholder="wp25.1">' +
     '<label for="peEdition">Edition <span class="hint" style="display:inline">(optional)</span></label>' +
     '<input id="peEdition" type="text" maxlength="40" value="' + esc(p.edition || '') + '" placeholder="No. 1 2025">' +
@@ -2574,8 +2577,8 @@ const ISSUE_SIGNS = [
     words: ['available','unavailable','inventory','copies','out of','none left','can\'t check out','cannot check out'] },
   { kinds: ['orphanCart', 'orphanCheckout'],
     words: ['cart','stuck','return','checked out','won\'t return','cannot return','still out','overdue'] },
-  { kinds: ['noTitle', 'noRef', 'bundledId'],
-    words: ['untitled','no name','blank name','no id','unnamed','missing id','wrong id'] }
+  { kinds: ['noTitle', 'noRef', 'bundledId', 'magneticId'],
+    words: ['untitled','no name','blank name','no id','unnamed','missing id','wrong id','magnetic'] }
 ];
 
 function diagnoseIssue_(issue, findings) {
@@ -3135,6 +3138,17 @@ async function runHealthScan_() {
           why: 'Its cell shows "Image coming soon".',
           fix: 'Open to add one', edit: true });
       }
+      // These are magnetic posters, whose ID is the publication's ID behind an
+      // "mvp" marker. Entries made before that was understood carry the bare
+      // publication ID.
+      const rawPub = String(p.pubId || '').trim();
+      if (/^(wp?|g)\d/i.test(rawPub)) {
+        f.push({ kind: 'magneticId', id: p.id, severity: 'low',
+          what: '"' + (p.title || '(untitled)') + '" is numbered ' + rawPub + ', without the magnetic marker.',
+          why: 'A magnetic poster is identified as mvp' + rawPub + '.',
+          fix: 'Change to mvp' + rawPub, apply: { pubId: 'mvp' + rawPub } });
+      }
+
       // A poster whose artwork ships with the app but which was entered
       // without its publication ID. Filling the ID in links the two.
       const bundled = bundledEntry(p);
