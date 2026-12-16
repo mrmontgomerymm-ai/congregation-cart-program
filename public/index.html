@@ -237,7 +237,10 @@
     .pcard.scanned{border-color:var(--accent); box-shadow:0 0 0 3px var(--accent) inset;}
     .pimg{width:100%; aspect-ratio:2/3; border-radius:10px; overflow:hidden; background:var(--surface-3);
       display:flex; align-items:center; justify-content:center; margin-bottom:9px;}
-    .pimg img{width:100%; height:100%; object-fit:cover;}
+    /* contain, not cover: posters come in several shapes, and cropping one to
+       fill the frame cut the title off the top. The frame keeps its own size,
+       so cards still line up. */
+    .pimg img{width:100%; height:100%; object-fit:contain;}
     /* Variants of one publication share a card you can swipe through. */
     .pswipe{display:flex; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none;
       -webkit-overflow-scrolling:touch; border-radius:10px; margin-bottom:7px;}
@@ -761,7 +764,7 @@
       <details class="faq"><summary>Do I need an account?</summary><div class="faq-a">Only the first time. Signing in with Google is quickest &mdash; there is no password to remember. If you would rather use an email address and password, that works too.</div></details>
       <details class="faq"><summary>How do I know what is available?</summary><div class="faq-a">The Home screen shows how many carts are free in each congregation, before you even sign in. Every poster shows how many copies are available, and anything fully checked out is clearly marked <b>Unavailable</b>.</div></details>
       <details class="faq"><summary>What do &ldquo;available copies&rdquo; mean for posters?</summary><div class="faq-a">We own a few physical copies of each poster &mdash; usually four. When someone takes one, the number goes down by one; when it comes back, it goes up again. Everyone shares the same pool.</div></details>
-      <details class="faq"><summary>What do the poster sections mean?</summary><div class="faq-a">Posters are grouped so they are easy to find: this service year&rsquo;s featured posters first, in the order they appear, then Watchtower, Awake, and Special Request &mdash; each listed alphabetically.</div></details>
+      <details class="faq"><summary>What do the poster sections mean?</summary><div class="faq-a">Posters are grouped so they are easy to find: this service year&rsquo;s featured posters first, in the order they appear, then Watchtower, Awake, and the special-request groups &mdash; Event, Tract and Other &mdash; each listed alphabetically.</div></details>
       <details class="faq"><summary>Can I see the whole year&rsquo;s schedule?</summary><div class="faq-a">Yes &mdash; tap <b>Featured Schedule</b>. You can view this service year or next, and print it or save it as a PDF.</div></details>
       <details class="faq"><summary>Can I change how the app looks?</summary><div class="faq-a">Tap <b>More &rsaquo; Appearance</b> to choose a colour and switch night mode on or off. You can also add the app to your phone&rsquo;s Home Screen from the browser menu.</div></details>
       <details class="faq"><summary>I forgot my password.</summary><div class="faq-a">On the sign-in screen, enter your email and tap <b>Forgot my password</b> &mdash; you will get a link to set a new one. If you use Google, there is nothing to remember.</div></details>
@@ -1548,16 +1551,30 @@ function inventoryFor(p, counts) {
   return { total, out, available, unavailable: available <= 0, error: false };
 }
 
-// w -> Watchtower, g -> Awake, anything else (or an explicit Series) -> Special Request
+// w -> Watchtower, g -> Awake. Everything else is a special request, split
+// into Event, Tract and Other.
 function posterCategory(p) {
   const s = String(p.series || '').toLowerCase();
-  if (s.indexOf('special') > -1) return 'special';
+  // An explicitly chosen series always wins.
   if (s.indexOf('watchtower') > -1) return 'watchtower';
   if (s.indexOf('awake') > -1) return 'awake';
-  const c = String(p.pubId || '').trim().charAt(0).toLowerCase();
+  if (s.indexOf('event') > -1) return 'event';
+  if (s.indexOf('tract') > -1) return 'tract';
+
+  const pub = String(p.pubId || '').trim().toLowerCase();
+  const words = (String(p.title || '') + ' ' + String(p.tag || '')).toLowerCase();
+
+  // Everything that is not a Watchtower or Awake is a special request, split
+  // into the three kinds the shelves are organised by.
+  if (/^mvp/.test(pub) || bundledEntry(p)) return 'event';
+  if (words.indexOf('tract') > -1) return 'tract';
+  if (p.isFbc || /free\s+bible\s+course/.test(words)) return 'other';
+
+  if (s.indexOf('special') > -1 || s.indexOf('other') > -1) return 'other';
+  const c = pub.charAt(0);
   if (c === 'w') return 'watchtower';
   if (c === 'g') return 'awake';
-  return 'special';
+  return 'other';
 }
 // Is this poster scheduled inside the given service year (Sept..Aug)?
 function scheduledIn(p, sy) {
@@ -1712,7 +1729,11 @@ const POSTER_SECTIONS = [
   { key: 'featured',   label: '\u2605 Featured Posters \u2014 Current Service Year' },
   { key: 'watchtower', label: 'Watchtower Posters' },
   { key: 'awake',      label: 'Awake Posters' },
-  { key: 'special',    label: 'Special Request Posters' }
+  // The three kinds of special request, kept apart so the shelves and the
+  // index read the same way.
+  { key: 'event',      label: 'Event Posters' },
+  { key: 'tract',      label: 'Tract Posters' },
+  { key: 'other',      label: 'Other Posters' }
 ];
 function groupPosters(list, sy) {
   const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''));
@@ -1720,13 +1741,13 @@ function groupPosters(list, sy) {
     const av = (parseYM(a.featuredStart) || { v: 1e9 }).v, bv = (parseYM(b.featuredStart) || { v: 1e9 }).v;
     return av - bv || byTitle(a, b);
   };
-  const g = { featured: [], watchtower: [], awake: [], special: [] };
+  const g = { featured: [], watchtower: [], awake: [], event: [], tract: [], other: [] };
   list.forEach(p => {
     if (scheduledIn(p, sy)) g.featured.push(p);
     else g[posterCategory(p)].push(p);
   });
   g.featured.sort(bySchedule);
-  ['watchtower', 'awake', 'special'].forEach(k => g[k].sort(byTitle));
+  ['watchtower', 'awake', 'event', 'tract', 'other'].forEach(k => g[k].sort(byTitle));
   return g;
 }
 // grouped: variants of one publication share a card, and cardFn receives the
@@ -2480,7 +2501,7 @@ async function editPoster(id) {
       '<option value="S"' + (p.language === 'S' ? ' selected' : '') + '>Spanish</option></select>' +
     '<label for="peSeries">Section <span class="hint" style="display:inline">(leave on Automatic to use the ID)</span></label>' +
     '<select id="peSeries">' +
-      ['', 'Watchtower', 'Awake', 'Special Request'].map(s =>
+      ['', 'Watchtower', 'Awake', 'Event', 'Tract', 'Other'].map(s =>
         '<option value="' + s + '"' + (String(p.series || '') === s ? ' selected' : '') + '>' + (s || 'Automatic') + '</option>').join('') +
     '</select>' +
     '<label for="peTotal">Total inventory (physical copies)</label>' +
