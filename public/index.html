@@ -580,6 +580,8 @@
         <button class="btn secondary" onclick="openIssues()">Report an Issue</button>
         <button class="btn secondary" onclick="openSettings()">Appearance</button>
         <button class="btn secondary" id="adminBtn" style="display:none;" onclick="openAdmin()">Admin</button>
+        <button class="btn secondary" id="updNowBtn" onclick="checkUpdateNow(this)">Check for updates</button>
+        <p class="hint" id="buildLine" style="text-align:center; margin:2px 0 10px;"></p>
         <button class="btn ghost" onclick="doLogout()">Sign out</button>
       </div>
     </div>
@@ -1081,7 +1083,14 @@ onAuthStateChanged(auth, async (user) => {
 // signing in, so a scan at the shelf shows the poster straight away.
 async function openScannedPoster() {
   let id = '';
-  try { id = new URLSearchParams(location.search).get('p') || ''; } catch (e) {}
+  try {
+    const q = new URLSearchParams(location.search);
+    id = q.get('p') || '';
+    // Tidy away the cache-busting value an update reload leaves behind.
+    if (q.has('v') && !id) {
+      try { history.replaceState(null, '', location.pathname); } catch (e) {}
+    }
+  } catch (e) {}
   if (!id) return;
   // Drop the parameter so a later refresh or Home-Screen launch is not stuck
   // on this poster.
@@ -3272,10 +3281,59 @@ async function checkForUpdate() {
   } catch (e) { /* offline or blocked — try again later */ }
 }
 
-function applyUpdate() {
+// Reload onto the new build for certain. A plain reload can be answered from
+// cache on an installed app, so anything that could hand back the old page is
+// cleared first and the page is then fetched under a URL the cache has never
+// seen.
+async function applyUpdate() {
   const bar = $('updateBar');
+  const btn = $('updateAct');
+  if (btn) { btn.disabled = true; btn.textContent = 'Updating\u2026'; }
   if (bar && bar.dataset.version) rememberVersion(bar.dataset.version);
-  location.reload();
+
+  try {
+    if (window.caches && caches.keys) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map(k => caches.delete(k)));
+    }
+  } catch (e) {}
+  try {
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(r => r.unregister().catch(() => {})));
+    }
+  } catch (e) {}
+
+  try {
+    const u = new URL(location.href);
+    u.searchParams.set('v', Date.now().toString(36));
+    location.replace(u.toString());
+  } catch (e) { location.reload(); }
+}
+
+// Check on demand, from More. Reloads when there is something newer, and says
+// so plainly when there is not.
+async function checkUpdateNow(btn) {
+  const label = btn && btn.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking\u2026'; }
+  const done = (text) => {
+    if (!btn) return;
+    btn.disabled = false;
+    btn.textContent = text;
+    setTimeout(() => { btn.textContent = label || 'Check for updates'; }, 3000);
+  };
+  if (isDevBuild()) return done('Not published yet');
+  try {
+    const res = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) throw new Error('offline');
+    const data = await res.json();
+    const live = data && data.version;
+    if (!live) throw new Error('no version');
+    if (live === BUILD_VERSION) { rememberVersion(live); return done('Already up to date'); }
+    const bar = $('updateBar');
+    if (bar) bar.dataset.version = live;
+    applyUpdate();
+  } catch (e) { done('Could not check'); }
 }
 
 function dismissUpdate() {
@@ -3287,6 +3345,13 @@ function dismissUpdate() {
 
 // Check soon after opening, every 30 minutes, and whenever the app comes back
 // to the foreground.
+// Show which build is running, so "up to date" can be checked against the
+// version the site is serving.
+(function showBuildLine() {
+  const el = $('buildLine');
+  if (el) el.textContent = isDevBuild() ? 'Development copy' : 'Version ' + BUILD_VERSION;
+})();
+
 setTimeout(checkForUpdate, 2000);
 setInterval(checkForUpdate, 30 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
@@ -3299,7 +3364,7 @@ Object.assign(window, {
   openCheckout, openReturn, openDashboard, loadDashboard,
   openAdmin, saveSettings, addCarts,
   openPosterView, openPosterCheckout, posterImgFail, schedImgFail,
-  openShelfTags, stToggle, stSelectAll, printShelfTags, togglePTitle,
+  openShelfTags, stToggle, stSelectAll, printShelfTags, togglePTitle, checkUpdateNow,
   renderAdminPosters, clearAdminPosterSearch,
   openSchedule, loadSchedule, stepSchedule, printSchedule,
   openIssues, submitIssue,
