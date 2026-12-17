@@ -1573,10 +1573,11 @@ function posterCategory(p) {
   if (/^g\d/.test(core)) return 'awake';
 
   // Everything else is a special request, split into the three kinds the
-  // shelves are organised by.
+  // shelves are organised by. The Bible courses are checked before the event
+  // posters, since mvpfbc1 carries the same marker but belongs under Other.
+  if (p.isFbc || /free\s+bible\s+course/.test(words) || /^fbc/.test(core)) return 'other';
   if (/^mvp/.test(pub) || bundledEntry(p)) return 'event';
   if (words.indexOf('tract') > -1) return 'tract';
-  if (p.isFbc || /free\s+bible\s+course/.test(words)) return 'other';
   return 'other';
 }
 // Is this poster scheduled inside the given service year (Sept..Aug)?
@@ -1624,6 +1625,12 @@ const ALT_WORDS = /(\balt\b|\balt\s*\d|\balternate|\balternative|\bsecond\b|\b2n
 // pasted an image link. Keyed by publication ID, with the titles listed too so
 // a poster entered without an ID still finds its picture.
 const BUNDLED_POSTERS = [
+  // The two Bible course posters. Which artwork belongs to which was worked
+  // out from the word "Alt" in the title, which stopped working once they were
+  // given proper IDs, so the ID decides now. mvpfbc2 is the one with the two
+  // women at the table.
+  { pub: 'mvpfbc1-E', title: 'Free Bible Course', img: FBC_IMAGE },
+  { pub: 'mvpfbc2-E', title: 'Free Bible Course Alt', img: FBC_ALT_IMAGE },
   { pub: 'mvpffy-E', title: 'Find Family Happiness' },
   { pub: 'mvplbt-E', title: 'Learn Bible Truths' },
   { pub: 'mvpnvt-E', title: 'You Are Invited' },
@@ -1646,12 +1653,15 @@ function bundledEntry(p) {
 }
 
 function bundledPosterImage(p) {
+  // A matched ID is the most reliable answer, so it is tried first.
+  const hit = bundledEntry(p);
+  if (hit) return hit.img || ('posters/' + hit.pub + '.jpg');
+  // Falls back to the wording for entries that have no ID yet.
   const title = String(p.title || '');
   if (p.isFbc || /free\s+bible\s+course/i.test(title)) {
     return ALT_WORDS.test(title) ? FBC_ALT_IMAGE : FBC_IMAGE;
   }
-  const hit = bundledEntry(p);
-  return hit ? 'posters/' + hit.pub + '.jpg' : '';
+  return '';
 }
 
 function posterImageSrc(p) {
