@@ -493,15 +493,17 @@
       /* ----- image-only stickers ----- */
       /* For boxes that already carry an ID label: just the cover, sized to sit
          in the space left under it. 1.2 x 2.1in, 5 across and 4 down. */
-      .sk-grid{ display:grid; grid-template-columns:repeat(auto-fill, 1.35in);
-        gap:0; justify-content:center; }
-      .sk{ width:1.35in; height:2.25in; box-sizing:border-box; padding:0.075in;
+      /* Inline blocks, not a grid: a grid row splits across a page break and
+         cuts the stickers in half, whatever break-inside says. */
+      .sk-grid{ font-size:0; text-align:center; }
+      .sk{ display:inline-block; vertical-align:top; padding:0.075in;
         page-break-inside:avoid; break-inside:avoid; }
-      .sk-in{ width:100%; height:100%; border:1px dashed #c8c8c8; box-sizing:border-box;
-        display:flex; align-items:center; justify-content:center; overflow:hidden; }
-      .sk-in img{ max-width:100%; max-height:100%; width:auto; height:auto;
-        object-fit:contain; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-      .sk-ph{ font-size:8px; color:#777; text-align:center; }
+      /* The cut line hugs the picture itself. Covers come in several shapes,
+         and a fixed box left a band of white to trim off by eye. Capping both
+         sides keeps every sticker inside the space under the label. */
+      .sk img{ display:block; max-width:1.2in; max-height:2.1in;
+        width:auto; height:auto; border:1px dashed #c8c8c8;
+        -webkit-print-color-adjust:exact; print-color-adjust:exact; }
     }
 
   </style>
@@ -679,8 +681,9 @@
       <div id="stBody"></div>
 
       <button class="btn" id="stPrintBtn" style="margin-top:10px;" onclick="printShelfTags()">Print selected tags</button>
+      <p class="hint" id="stSkip" hidden></p>
       <p class="hint" id="stPaper"></p>
-      <p class="hint">In the print dialog choose <b>Paper: Letter</b>, set <b>Scale: 100%</b> (not &ldquo;Fit to page&rdquo;, which would change the size), and turn <b>Headers and footers: Off</b>. On iPhone use <b>Share &rsaquo; Print</b>.</p>
+      <p class="hint">In the print dialog choose <b>Paper: Letter</b>, set <b>Scale: 100%</b> (not &ldquo;Fit to page&rdquo;, which would change the size), turn <b>Headers and footers: Off</b> and set <b>Margins: Minimum</b> &mdash; headers and wide margins cost you a column per page. On iPhone use <b>Share &rsaquo; Print</b>.</p>
       <button class="btn ghost" style="margin-top:8px;" onclick="goBack()">&larr; Back</button>
     </div>
 
@@ -2268,6 +2271,20 @@ function stSetMode(mode) {
   stQueueBuild();
 }
 
+let stSkipped = [];
+
+function stShowSkipped() {
+  const el = $('stSkip');
+  if (!el) return;
+  if (!stSkipped.length) { el.textContent = ''; el.hidden = true; return; }
+  const n = stSkipped.length;
+  el.innerHTML = '<b>' + n + (n === 1 ? ' poster has' : ' posters have') +
+    ' no picture yet</b>, so ' + (n === 1 ? 'it was' : 'they were') +
+    ' left out: ' + esc(stSkipped.join(', ')) +
+    '. Add an image in Manage posters and print again.';
+  el.hidden = false;
+}
+
 function stDescribeMode() {
   const tag = stMode === 'tag';
   $('stSub').innerHTML = tag
@@ -2350,14 +2367,18 @@ function stBuildSheet() {
 
   if (stMode === 'sticker') {
     // Image only, at the size that fits under an ID label already on the box.
-    sheet.innerHTML = '<div class="sk-grid">' + picked.map(p => {
-      const src = posterImageSrc(p);
-      return '<div class="sk"><div class="sk-in">' +
-        (src ? '<img alt="" src="' + esc(src) + '">' : '<div class="sk-ph">No image</div>') +
-        '</div></div>';
-    }).join('') + '</div>';
+    // A poster with no artwork has no sticker to print, so it is left out
+    // rather than given a blank slot to cut around.
+    const withArt = picked.filter(p => posterImageSrc(p));
+    stSkipped = picked.filter(p => !posterImageSrc(p)).map(p => tagIdOf(p));
+    sheet.innerHTML = '<div class="sk-grid">' + withArt.map(p =>
+      '<div class="sk"><img alt="" src="' + esc(posterImageSrc(p)) + '"></div>'
+    ).join('') + '</div>';
+    stShowSkipped();
     return stWatchImages(sheet);
   }
+  stSkipped = [];
+  stShowSkipped();
 
   sheet.innerHTML = '<div class="tg-grid">' + picked.map(p => {
     const src = posterImageSrc(p);
