@@ -498,11 +498,13 @@
       .sk-grid{ font-size:0; text-align:center; }
       .sk{ display:inline-block; vertical-align:top; padding:0.075in;
         page-break-inside:avoid; break-inside:avoid; }
-      /* The cut line hugs the picture itself. Covers come in several shapes,
-         and a fixed box left a band of white to trim off by eye. Capping both
-         sides keeps every sticker inside the space under the label. */
-      .sk img{ display:block; max-width:1.2in; max-height:2.1in;
-        width:auto; height:auto; border:1px dashed #c8c8c8;
+      /* Every sticker the same little square. Covers come in several shapes,
+         and cutting each to its own outline left the tall event posters
+         looking nothing like the magazines beside them. */
+      .sk-in{ width:1.5in; height:1.5in; box-sizing:border-box;
+        border:1px dashed #c8c8c8; display:flex;
+        align-items:center; justify-content:center; overflow:hidden; }
+      .sk-in img{ max-width:100%; max-height:100%; width:auto; height:auto;
         -webkit-print-color-adjust:exact; print-color-adjust:exact; }
     }
 
@@ -2289,7 +2291,7 @@ function stDescribeMode() {
   const tag = stMode === 'tag';
   $('stSub').innerHTML = tag
     ? 'Printable tags for the front of each storage box &mdash; the poster image, its ID and a QR code. Each tag is 3.5&Prime; &times; 2.6&Prime;, sized for the 3.78&Prime; &times; 2.87&Prime; end of the box. 8 per page.'
-    : 'Just the poster image, 1.2&Prime; &times; 2.1&Prime;, to sit under the ID label already on the box. 20 per page.';
+    : 'Just the poster image, as a 1.5&Prime; square, to sit under the ID label already on the box. Every sticker the same size, about 24 per page.';
   $('stPaper').innerHTML = tag
     ? 'Prints on plain cardstock, with faint lines to cut along.'
     : 'Prints well on sticker paper or photo paper, with faint lines to cut along.';
@@ -2372,7 +2374,8 @@ function stBuildSheet() {
     const withArt = picked.filter(p => posterImageSrc(p));
     stSkipped = picked.filter(p => !posterImageSrc(p)).map(p => tagIdOf(p));
     sheet.innerHTML = '<div class="sk-grid">' + withArt.map(p =>
-      '<div class="sk"><img alt="" src="' + esc(posterImageSrc(p)) + '"></div>'
+      '<div class="sk"><div class="sk-in"><img alt="" src="' +
+        esc(posterImageSrc(p)) + '"></div></div>'
     ).join('') + '</div>';
     stShowSkipped();
     return stWatchImages(sheet);
