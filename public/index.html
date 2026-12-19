@@ -683,6 +683,8 @@
       <div id="stBody"></div>
 
       <button class="btn" id="stPrintBtn" style="margin-top:10px;" onclick="printShelfTags()">Print selected tags</button>
+      <button class="btn secondary" id="stSaveBtn" hidden onclick="saveStickerSheet(this)">&#128247; Save a photo sheet for printing</button>
+      <p class="hint" id="stSaveNote" hidden></p>
       <p class="hint" id="stSkip" hidden></p>
       <p class="hint" id="stPaper"></p>
       <p class="hint">In the print dialog choose <b>Paper: Letter</b>, set <b>Scale: 100%</b> (not &ldquo;Fit to page&rdquo;, which would change the size), turn <b>Headers and footers: Off</b> and set <b>Margins: Minimum</b> &mdash; headers and wide margins cost you a column per page. On iPhone use <b>Share &rsaquo; Print</b>.</p>
@@ -2298,6 +2300,101 @@ function stSetMode(mode) {
   stQueueBuild();
 }
 
+/* ---------------- photo sheet ---------------- */
+// Builds the same sheet a photo shop prints: 1.5in squares on an 11x14 at
+// 300dpi, saved as a JPEG to upload. Printing from the browser is fine for
+// sticker paper at home, but a photo counter wants a picture file.
+const SHEET = { dpi: 300, w: 11, h: 14, sq: 1.5, cell: 1.6, cols: 6, rows: 8 };
+
+// Loaded through CORS so the canvas can still be exported. An image whose host
+// sends no CORS headers would taint the canvas and make the save throw, so it
+// is left out and named instead.
+function loadForCanvas(src) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function sheetBlob(items, index, total) {
+  const d = SHEET.dpi, SQ = SHEET.sq * d, CELL = SHEET.cell * d;
+  const cv = document.createElement('canvas');
+  cv.width = SHEET.w * d; cv.height = SHEET.h * d;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+
+  const used = Math.ceil(items.length / SHEET.cols);
+  const ox = (cv.width - SHEET.cols * CELL) / 2;
+  const oy = (cv.height - used * CELL) / 2;
+
+  items.forEach((img, n) => {
+    const r = Math.floor(n / SHEET.cols), c = n % SHEET.cols;
+    const sx = ox + c * CELL + (CELL - SQ) / 2, sy = oy + r * CELL + (CELL - SQ) / 2;
+    const s = Math.min(SQ / img.naturalWidth, SQ / img.naturalHeight);
+    const w = img.naturalWidth * s, h = img.naturalHeight * s;
+    g.drawImage(img, sx + (SQ - w) / 2, sy + (SQ - h) / 2, w, h);
+    g.strokeStyle = '#bebebe'; g.lineWidth = 1;
+    g.strokeRect(sx - 0.5, sy - 0.5, SQ + 1, SQ + 1);
+  });
+
+  g.fillStyle = '#969696';
+  g.font = '500 30px Inter, system-ui, sans-serif';
+  g.fillText('Homestead cart posters' + (total > 1 ? '  \u00b7  sheet ' + index + ' of ' + total : '') +
+    '  \u00b7  1.5 x 1.5 in squares  \u00b7  print 11x14 at actual size, no crop',
+    ox, cv.height - 0.35 * d);
+
+  return new Promise(resolve => cv.toBlob(resolve, 'image/jpeg', 0.94));
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function saveStickerSheet(btn) {
+  const picked = stPosters.filter(p => stSel[p.id] && posterImageSrc(p));
+  const note = $('stSaveNote');
+  if (!picked.length) { showMsg($('stMsg'), 'error', 'Choose at least one poster first.'); return; }
+  clearMsg($('stMsg'));
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Building the sheet\u2026';
+
+  try {
+    const imgs = [], blocked = [];
+    for (const p of picked) {
+      const img = await loadForCanvas(posterImageSrc(p));
+      if (img) imgs.push(img); else blocked.push(tagIdOf(p));
+    }
+    if (!imgs.length) throw new Error('none loaded');
+
+    const perSheet = SHEET.cols * SHEET.rows;
+    const sheets = Math.ceil(imgs.length / perSheet);
+    for (let i = 0; i < sheets; i++) {
+      const blob = await sheetBlob(imgs.slice(i * perSheet, (i + 1) * perSheet), i + 1, sheets);
+      if (!blob) throw new Error('could not build');
+      downloadBlob(blob, 'cart-stickers-11x14' + (sheets > 1 ? '-sheet' + (i + 1) : '') + '.jpg');
+      await new Promise(r => setTimeout(r, 600));   // phones dislike a burst
+    }
+
+    note.hidden = false;
+    note.innerHTML = '<b>Saved ' + sheets + (sheets === 1 ? ' sheet' : ' sheets') + '.</b> ' +
+      'Order at a photo counter as an <b>11&times;14 adhesive poster</b>, actual size, no crop, then cut the squares out.' +
+      (blocked.length ? ' <b>' + blocked.length + ' left out</b> (their pictures could not be read for saving): ' +
+        esc(blocked.join(', ')) + '. Those still print from this screen.' : '');
+  } catch (e) {
+    note.hidden = false;
+    note.innerHTML = '<b>Could not save a photo sheet.</b> The poster pictures are hosted somewhere that will not allow ' +
+      'saving them into one image. Printing from this screen still works.';
+  }
+  btn.disabled = false; btn.textContent = label;
+}
+
 let stSkipped = [];
 
 function stShowSkipped() {
@@ -2322,6 +2419,11 @@ function stDescribeMode() {
     : 'Prints well on sticker paper or photo paper, with faint lines to cut along.';
   const btn = $('stPrintBtn');
   if (btn && !btn.disabled) btn.textContent = tag ? 'Print selected tags' : 'Print selected stickers';
+  // A photo sheet only makes sense for the squares.
+  const save = $('stSaveBtn');
+  if (save) save.hidden = tag;
+  const note = $('stSaveNote');
+  if (note && tag) { note.hidden = true; note.innerHTML = ''; }
 }
 
 // The ID shown big on the tag — what identifies the box at a glance.
@@ -3536,6 +3638,7 @@ Object.assign(window, {
   openAdmin, saveSettings, addCarts,
   openPosterView, openPosterCheckout, posterImgFail, schedImgFail,
   openShelfTags, stToggle, stSelectAll, printShelfTags, togglePTitle, checkUpdateNow, stSetMode,
+  saveStickerSheet,
   renderAdminPosters, clearAdminPosterSearch,
   openSchedule, loadSchedule, stepSchedule, printSchedule,
   openIssues, submitIssue,
