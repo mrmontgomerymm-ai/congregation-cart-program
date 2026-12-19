@@ -1781,8 +1781,33 @@ const POSTER_SECTIONS = [
   { key: 'tract',      label: 'Tract Posters' },
   { key: 'other',      label: 'Other Posters' }
 ];
+// The issue a publication ID names: mvpg26.1-E is Awake no. 1 of 2026, so it
+// belongs ahead of mvpg22.1-E. The letters before the number are the series,
+// which keeps one series together before the years are compared.
+function pubIssue(p) {
+  const core = String(p.pubId || '').trim().toLowerCase()
+    .replace(/^mvp/, '').replace(LANG_SUFFIX, '');
+  const m = core.match(/^([a-z]+)\s*(\d{2,4})(?:[.\-](\d{1,2}))?/);
+  if (!m) return null;
+  let year = parseInt(m[2], 10);
+  if (year < 100) year += 2000;                       // 26 -> 2026
+  return { series: m[1], year: year, issue: parseInt(m[3] || '0', 10) };
+}
+
 function groupPosters(list, sy) {
   const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''));
+  // Newest first. Anything without a dated ID keeps alphabetical order and
+  // sits after the dated ones, so a tract never lands between two magazines.
+  const byNewest = (a, b) => {
+    const x = pubIssue(a), y = pubIssue(b);
+    if (!x && !y) return byTitle(a, b);
+    if (!x) return 1;
+    if (!y) return -1;
+    return x.series.localeCompare(y.series)
+      || y.year - x.year
+      || y.issue - x.issue
+      || byTitle(a, b);
+  };
   const bySchedule = (a, b) => {
     const av = (parseYM(a.featuredStart) || { v: 1e9 }).v, bv = (parseYM(b.featuredStart) || { v: 1e9 }).v;
     return av - bv || byTitle(a, b);
@@ -1793,7 +1818,7 @@ function groupPosters(list, sy) {
     else g[posterCategory(p)].push(p);
   });
   g.featured.sort(bySchedule);
-  ['watchtower', 'awake', 'event', 'tract', 'other'].forEach(k => g[k].sort(byTitle));
+  ['watchtower', 'awake', 'event', 'tract', 'other'].forEach(k => g[k].sort(byNewest));
   return g;
 }
 // grouped: variants of one publication share a card, and cardFn receives the
@@ -2509,9 +2534,15 @@ async function openAdminPosters() {
     : '';
   // Grouped by type, then alphanumerically within each type, so a long index
   // is predictable to scan. "Natural" ordering keeps g25.2 before g25.10.
-  admPosters = posters.slice().sort((a, b) =>
-    String(posterRefLine(a) || a.title || '').localeCompare(
-      String(posterRefLine(b) || b.title || ''), undefined, { numeric: true, sensitivity: 'base' }));
+  // Same order as the poster screen: series, then newest issue first.
+  admPosters = posters.slice().sort((a, b) => {
+    const x = pubIssue(a), y = pubIssue(b);
+    const t = String(a.title || '').localeCompare(String(b.title || ''));
+    if (!x && !y) return t;
+    if (!x) return 1;
+    if (!y) return -1;
+    return x.series.localeCompare(y.series) || y.year - x.year || y.issue - x.issue || t;
+  });
   admCounts = counts;
   admDupIds = dupIds;
 
