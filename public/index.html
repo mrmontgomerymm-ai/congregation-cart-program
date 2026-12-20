@@ -248,6 +248,15 @@
     .pswipe .pimg{flex:0 0 100%; scroll-snap-align:center; margin-bottom:0;}
     .pdots{display:flex; justify-content:center; gap:6px; margin-bottom:7px;}
     .pdots.spacer{visibility:hidden;}
+    .cartcong{font-size:13px; font-weight:700; letter-spacing:.06em; text-transform:uppercase;
+      color:var(--text-3); margin:12px 0 5px;}
+    .cartrow{display:flex; align-items:center; gap:9px; padding:8px 11px; margin-bottom:6px;
+      border:1px solid var(--border); border-radius:9px; background:var(--surface);}
+    .cartrow.off{opacity:.62;}
+    .cartrow-id{font-weight:700; font-size:15px; flex:0 0 auto;}
+    .cartrow-st{font-size:13px; color:var(--text-3); flex:1 1 auto; min-width:0;}
+    .cartrow-btn{width:auto; margin:0; padding:6px 10px; font-size:13.5px; flex:0 0 auto;}
+    .cartrow-btn.danger{color:#8c2f1d;}
     .psearch{position:relative; margin:10px 0 6px;}
     .psearch input{width:100%; padding-right:40px;}
     .psearch-x{position:absolute; right:4px; top:50%; transform:translateY(-50%);
@@ -1185,6 +1194,9 @@ async function loadHomeStatus() {
     let total = 0, avail = 0, out = 0, over = 0;
     const byCong = {};
     carts.forEach(c => {
+      // A retired cart is out of circulation: it is not available, and it is
+      // not sitting with anyone either, so it stays out of the counts.
+      if (c.status === 'Inactive') return;
       total++;
       const g = byCong[c.congregation] || (byCong[c.congregation] = { total:0, available:0, checkedOut:0, overdue:0 });
       g.total++;
@@ -1481,6 +1493,7 @@ async function openAdmin() {
     '<label for="admCartCount">How many carts</label>' +
     '<input id="admCartCount" type="number" min="1" max="30" value="8">' +
     '<button class="btn secondary" style="margin-top:12px;" onclick="addCarts()">Add carts</button>' +
+    '<div id="admCartList"><p class="hint">Loading carts\u2026</p></div>' +
     '<div class="psection-head">Posters &amp; reports</div>' +
     '<button class="btn tone-a" onclick="openAdminPosters()">Manage posters &amp; inventory</button>' +
     '<button class="btn tone-b" onclick="openImport()">Import posters from a spreadsheet</button>' +
@@ -1489,6 +1502,66 @@ async function openAdmin() {
     '<button class="btn tone-e" onclick="openAdminIssues()">View reported issues</button>' +
     '<div class="psection-head">People</div>' +
     '<button class="btn tone-f" onclick="openAdminUsers()">Manage people &amp; administrators</button>';
+  renderAdminCarts();
+}
+
+/* ---------------- the carts themselves ---------------- */
+// Retiring keeps the cart and its history and takes it out of circulation.
+// Removing erases it, which is only safe for one that was never used — the
+// history refers to carts by id, and that record is not ours to break.
+async function renderAdminCarts() {
+  const box = $('admCartList');
+  if (!box) return;
+  try {
+    const carts = (await allCarts()).slice().sort((a, b) =>
+      String(a.congregation || '').localeCompare(String(b.congregation || '')) ||
+      String(a.number || '').localeCompare(String(b.number || ''), undefined, { numeric: true }));
+    if (!carts.length) { box.innerHTML = '<p class="hint">No carts yet.</p>'; return; }
+
+    let last = '';
+    box.innerHTML = '<p class="hint" style="margin-top:14px;">Retire a cart to take it out of use while keeping its history. Remove only deletes one that has never been checked out.</p>' +
+      carts.map(c => {
+        const head = c.congregation !== last
+          ? (last = c.congregation, '<div class="cartcong">' + esc(c.congregation) + '</div>') : '';
+        const inactive = c.status === 'Inactive';
+        const out = c.status === 'Checked Out' || c.status === 'Overdue';
+        return head +
+          '<div class="cartrow' + (inactive ? ' off' : '') + '">' +
+            '<div class="cartrow-id">Cart #' + esc(String(c.number).padStart(2, '0')) + '</div>' +
+            '<div class="cartrow-st">' + esc(c.status || 'Available') + '</div>' +
+            (out
+              ? '<span class="hint" style="margin:0;">In use</span>'
+              : '<button type="button" class="btn ghost cartrow-btn" onclick="setCartRetired(\'' + esc(c.id) + '\',' + (inactive ? 'false' : 'true') + ')">' +
+                  (inactive ? 'Put back in use' : 'Retire') + '</button>' +
+                '<button type="button" class="btn ghost cartrow-btn danger" onclick="removeCart(\'' + esc(c.id) + '\',\'' + esc(String(c.number)) + '\')">Remove</button>') +
+          '</div>';
+      }).join('');
+  } catch (e) { box.innerHTML = '<p class="hint">Could not load the carts.</p>'; }
+}
+
+async function setCartRetired(id, retire) {
+  const msg = $('admMsg'); clearMsg(msg);
+  try {
+    await updateDoc(doc(db, 'carts', id), { status: retire ? 'Inactive' : 'Available' });
+    showMsg(msg, 'success', retire ? 'Cart retired. It no longer shows for checkout.' : 'Cart is back in use.');
+    renderAdminCarts(); loadHomeStatus();
+  } catch (e) { showMsg(msg, 'error', 'Could not change that cart: ' + (e.message || e)); }
+}
+
+async function removeCart(id, number) {
+  const msg = $('admMsg'); clearMsg(msg);
+  try {
+    // A cart that has been used is kept, so its checkout history stays whole.
+    const used = await getDocs(query(collection(db, 'transactions'), where('cartId', '==', id)));
+    if (!used.empty) {
+      showMsg(msg, 'error', 'Cart #' + number + ' has been checked out before, so removing it would break that history. Retire it instead.');
+      return;
+    }
+    if (!confirm('Remove cart #' + number + ' for good? It has never been checked out, so nothing is lost.')) return;
+    await deleteDoc(doc(db, 'carts', id));
+    showMsg(msg, 'success', 'Cart #' + number + ' removed.');
+    renderAdminCarts(); loadHomeStatus();
+  } catch (e) { showMsg(msg, 'error', 'Could not remove that cart: ' + (e.message || e)); }
 }
 async function saveSettings() {
   const msg = $('admMsg'); clearMsg(msg);
@@ -3640,6 +3713,7 @@ Object.assign(window, {
   openShelfTags, stToggle, stSelectAll, printShelfTags, togglePTitle, checkUpdateNow, stSetMode,
   saveStickerSheet,
   renderAdminPosters, clearAdminPosterSearch,
+  renderAdminCarts, setCartRetired, removeCart,
   openSchedule, loadSchedule, stepSchedule, printSchedule,
   openIssues, submitIssue,
   openAdminPosters, editPoster, savePoster, deletePoster,
