@@ -712,7 +712,7 @@
         <button class="btn secondary ynav" onclick="stepSchedule(1)" title="Next service year">&rarr;</button>
       </div>
       <button class="btn ghost" id="schThisBtn" style="margin-bottom:8px;" onclick="loadSchedule(0)">Jump to current service year</button>
-      <button class="btn" onclick="printSchedule()">Print schedule</button>
+      <button class="btn" id="schPrintBtn" onclick="printSchedule()">Print schedule</button>
       <p class="hint">Prints the whole service year on one page. In the print dialog choose <b>Paper: Letter</b> and turn <b>Headers and footers: Off</b>. To keep a copy, choose <b>Save as PDF</b> (on iPhone, use <b>Share &rsaquo; Print</b>, then pinch out on the preview).</p>
       <div id="schBody"></div>
     </div>
@@ -2180,6 +2180,7 @@ async function loadSchedule(offset) {
       return { period: s.period, poster: hit };
     });
     schData = { serviceYear: endYear, startYear, cells };
+    buildScheduleSheet();
 
     $('schYear').textContent = endYear + ' Service Year';
     $('schRange').textContent = 'Sep ' + startYear + ' \u2013 Aug ' + endYear +
@@ -2262,8 +2263,24 @@ function schedCaptionHTML(p) {
   return '<div class="sc-title">' + esc(p.title || '(untitled)') + '</div>' +
          (ref ? '<div class="sc-ref">' + esc(ref) + '</div>' : '');
 }
-function printSchedule() {
-  if (!schData) { showMsg($('schMsg'), 'error', 'Please wait for the schedule to load, then tap Print.'); return; }
+// The sheet is built as soon as the schedule is on screen, so that tapping
+// Print can call window.print() inside the tap itself. Raising it later from
+// an image's load callback is ignored by iOS Safari, which is why the button
+// looked dead on a phone.
+let schSheetReady = false;
+
+function schSetPrintState() {
+  const btn = $('schPrintBtn');
+  if (!btn) return;
+  const waiting = !!schData && !schSheetReady;
+  btn.disabled = !schData || waiting;
+  btn.textContent = waiting ? 'Preparing images\u2026' : 'Print schedule';
+}
+
+function buildScheduleSheet() {
+  schSheetReady = false;
+  schSetPrintState();
+  if (!schData) return;
   const appName = $('appName').textContent || 'Congregation Cart Program';
   const dateStr = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
 
@@ -2280,20 +2297,29 @@ function printSchedule() {
       '<div class="ps-ftr">' + esc(dateStr) + '</div>' +
     '</div>';
 
-  // Wait for the covers so the printed sheet is never half-blank, then print
-  // the page itself — no pop-up and no blob link, which mobile browsers block.
+  // Fetch the covers now, so the sheet is whole before anyone taps Print.
   const imgs = Array.from($('printSheet').querySelectorAll('img'));
   let left = imgs.filter(i => !i.complete).length;
-  let fired = false;
-  const go = () => { if (fired) return; fired = true; setTimeout(() => { try { window.print(); } catch (e) {} }, 120); };
-  if (!left) return go();
+  const ready = () => { schSheetReady = true; schSetPrintState(); };
+  if (!left) return ready();
   imgs.forEach(i => {
     if (i.complete) return;
-    const done = () => { if (--left <= 0) go(); };
+    const done = () => { if (--left <= 0) ready(); };
     i.addEventListener('load', done, { once: true });
     i.addEventListener('error', done, { once: true });
   });
-  setTimeout(go, 4000);
+  // Never leave Print disabled because one cover will not load.
+  setTimeout(() => { if (!schSheetReady) ready(); }, 8000);
+}
+
+function printSchedule() {
+  if (!schData) { showMsg($('schMsg'), 'error', 'Please wait for the schedule to load, then tap Print.'); return; }
+  if (!schSheetReady) {
+    showMsg($('schMsg'), 'error', 'The poster images are still loading. Try Print again in a moment.');
+    return;
+  }
+  clearMsg($('schMsg'));
+  try { window.print(); } catch (e) {}
 }
 
 /* --- QR Code Generator for JavaScript, (c) 2009 Kazuhiko Arase, MIT licence.
